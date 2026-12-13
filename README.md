@@ -11,3 +11,14 @@ GitHub Repo: https://github.com/wobbledy/employee-tracker
 ## Application Screenshot
 
 ![application screenshot](./img/screenshot.PNG)
+## Setup
+
+Create a `.env` file in the root folder with your MySQL login:
+
+```
+DB_NAME=company_db
+DB_USER=root
+DB_PASSWORD=your_password
+```
+
+Then run `db/schema.sql` and `db/seeds.sql` in MySQL, and start the app with `npm start`.
