@@ -1,4 +1,5 @@
 // Imports required modules
+require('dotenv').config();
 const mysql = require('mysql2');
 const inquirer = require('inquirer');
 const consoleTable = require('console.table');
@@ -8,9 +9,9 @@ const consoleTable = require('console.table');
 const db = mysql.createConnection(
   {
     host: 'localhost',
-    user: 'root',
-    password: 'whitesox',
-    database: 'company_db'
+    user: process.env.DB_USER,
+    password: process.env.DB_PASSWORD,
+    database: process.env.DB_NAME
   },
   console.log(`Connected to the company database.`)
 );
@@ -37,6 +38,7 @@ const questions = [
       'Add a role',
       'Add an employee',
       'Update an employee role',
+      'Exit',
     ],
   }
 ];
@@ -71,8 +73,8 @@ function viewDepartments() {
   const sql = `SELECT * FROM department`;
   db.query(sql, (err, res) => {
     if (err) {
-      res.status(400).json({ error: err.message});
-      return;
+      console.error(err.message);
+      return init();
     }
     console.table(res);
     init();
@@ -85,8 +87,8 @@ function viewRoles() {
   const sql = `SELECT role.id, role.title, department.name AS department, role.salary FROM role JOIN department ON role.department_id = department.id;`;
   db.query(sql, (err, res) => {
     if (err) {
-      res.status(400).json({ error: err.message});
-      return;
+      console.error(err.message);
+      return init();
     }
     console.table(res);
     init();
@@ -95,11 +97,11 @@ function viewRoles() {
 
 // Function to view all Employees
 function viewEmployees() {
-  const sql = 'SELECT employee.id, employee.first_name, employee.last_name, role.title, department.name AS department, role.salary, manager.first_name FROM employee JOIN role ON employee.role_id = role.id JOIN department ON role.department_id = department.id LEFT JOIN employee manager ON employee.manager_id = manager.id';
+  const sql = 'SELECT employee.id, employee.first_name, employee.last_name, role.title, department.name AS department, role.salary, CONCAT(manager.first_name, " ", manager.last_name) AS manager FROM employee JOIN role ON employee.role_id = role.id JOIN department ON role.department_id = department.id LEFT JOIN employee manager ON employee.manager_id = manager.id';
   db.query(sql, (err, res) => {
     if (err) {
-      res.status(400).json({ error: err.message});
-      return;
+      console.error(err.message);
+      return init();
     }
     console.table(res);
     init();
@@ -116,11 +118,11 @@ function addDepartment() {
     },
   ])
   .then(response => {
-    const sql = 'INSERT INTO department (id, name) VALUES (?)';
+    const sql = 'INSERT INTO department (name) VALUES (?)';
     db.query(sql, [response.department], (err, res) => {
       if (err) {
         console.error(err.message);
-        return;
+        return init();
       }
       console.log('Department has been added.');
       init();
@@ -129,9 +131,10 @@ function addDepartment() {
 };
 
 // Function to add a Role
-function addRole() {
+async function addRole() {
 
-  const departmentNames = db.query('SELECT id, name FROM department');
+  // Gets the departments from the database so they can be picked from a list
+  const [departments] = await db.promise().query('SELECT id, name FROM department');
 
   inquirer.prompt([
     {
@@ -148,15 +151,14 @@ function addRole() {
       name: 'department',
       type: 'list',
       message: 'Select which department this role is in',
-      choices: departmentNames,
+      choices: departments.map(department => ({ name: department.name, value: department.id })),
     }
   ]).then(response => {
-    const departmentId = departmentNames[response.department];
-    const sql = 'INSERT INTO role (title, salary, department_id) VALUES (?, ?, ?)' [response.role, response.salary, departmentId];
-    db.query(sql, (err, res) => {
+    const sql = 'INSERT INTO role (title, salary, department_id) VALUES (?, ?, ?)';
+    db.query(sql, [response.role, response.salary, response.department], (err, res) => {
       if (err) {
         console.error(err.message);
-        return;
+        return init();
       }
       console.log('Role has been added.');
       init();
@@ -165,10 +167,12 @@ function addRole() {
 };
 
 // Function to add an Employee
-function addEmployee() {
+async function addEmployee() {
 
-  const roleNames = db.query('SELECT id, title FROM role');
-  const managerNames = db.query('SELECT id, first_name, last_name, manger_id FROM employee');
+  // Gets the roles and employees from the database so they can be picked from a list
+  const [roles] = await db.promise().query('SELECT id, title FROM role');
+  const [managers] = await db.promise().query('SELECT id, first_name, last_name FROM employee');
+
   inquirer.prompt([
     {
       name: 'firstName',
@@ -184,22 +188,23 @@ function addEmployee() {
       name: 'role',
       type: 'list',
       message: 'Select the role in the company',
-      choices: roleNames,
+      choices: roles.map(role => ({ name: role.title, value: role.id })),
     },
     {
       name: 'manager',
       type: 'list',
       message: 'Select the manager for this employee',
-      choices: managerNames,
+      choices: [
+        { name: 'None', value: null },
+        ...managers.map(manager => ({ name: `${manager.first_name} ${manager.last_name}`, value: manager.id })),
+      ],
     }
   ]).then(response => {
-    const roleId = roleNames[response.role];
-    const managerId = managerNames[response.manager];
-    const sql = 'INSERT INTO employee (first_name, last_name, role_id, manager_id) VALUES (?, ?, ?, ?)' [response.firstName, response.lastName, roleId, managerId];
-    db.query(sql, (err, res) => {
+    const sql = 'INSERT INTO employee (first_name, last_name, role_id, manager_id) VALUES (?, ?, ?, ?)';
+    db.query(sql, [response.firstName, response.lastName, response.role, response.manager], (err, res) => {
       if (err) {
         console.error(err.message);
-        return;
+        return init();
       }
       console.log('Employee has been added.');
       init();
@@ -208,10 +213,10 @@ function addEmployee() {
 };
 
 // Function to update an Employee role
-function updateEmployeeRole() {
+async function updateEmployeeRole() {
 
-  const employees = db.query('SELECT * FROM employee');
-  const roles = db.query('SELECT * FROM role');
+  const [employees] = await db.promise().query('SELECT * FROM employee');
+  const [roles] = await db.promise().query('SELECT * FROM role');
   
   inquirer.prompt([
     {
@@ -231,7 +236,7 @@ function updateEmployeeRole() {
     db.query(sql, [response.role, response.employee], (err, res) => {
       if (err) {
         console.error(err.message);
-        return;
+        return init();
       }
       console.log('Employee role has been updated.');
       init();
